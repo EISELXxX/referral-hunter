@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="icon_background">#18204A</color>
+    <color name="orange">#FF5F1A</color>
+    <!-- Лаунчер показывает только середину иконки, поэтому крайние цвета чуть сильнее видимых. -->
+    <color name="icon_top">#FF7F30</color>
+    <color name="icon_bottom">#F63D03</color>
     <color name="window">#FFFFFF</color>
 </resources>

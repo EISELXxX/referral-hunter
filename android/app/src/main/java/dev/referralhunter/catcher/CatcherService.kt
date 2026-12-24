@@ -42,7 +42,11 @@ class CatcherService : NotificationListenerService() {
         // Текст в журнал не пишем: он личный.
         return runCatching {
             val capture = sbn.toCapture()
-            !capture.isBlank && CaptureStore.get(this).add(capture)
+            if (capture.isBlank) return false
+            val store = CaptureStore.get(this)
+            // Аватарку сохраняем и для уже известной записи: раньше приложение их не собирало.
+            sbn.readPicture(this)?.let { store.savePicture(Entry.from(0, capture).author, it) }
+            store.add(capture)
         }
             .onFailure { Log.e(TAG, "Не удалось сохранить уведомление", it) }
             .getOrDefault(false)

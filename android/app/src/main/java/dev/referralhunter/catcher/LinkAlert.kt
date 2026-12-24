@@ -8,7 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 
-/** Сигнал о пойманной ссылке. Нажатие сразу открывает её. */
+/** Уведомление о новой ссылке. Нажатие сразу открывает её. */
 object LinkAlert {
     private const val CHANNEL = "links"
     private const val WANTED = "linkAlerts"
@@ -18,16 +18,18 @@ object LinkAlert {
 
     fun setWanted(context: Context, on: Boolean) = prefs(context).edit().putBoolean(WANTED, on).apply()
 
-    /** Включён в приложении и разрешён в Android. */
+    /** Включено в приложении и разрешено в Android. */
     fun isOn(context: Context): Boolean =
         prefs(context).getBoolean(WANTED, false) && manager(context).areNotificationsEnabled()
 
     fun showIfNeeded(context: Context, entry: Entry) {
-        val link = entry.links.firstOrNull { it.complete } ?: return
+        val link = entry.links.firstOrNull { it.complete && it.service != null }
+            ?: entry.links.firstOrNull { it.complete }
+            ?: return
         if (!isOn(context)) return
 
         manager(context).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Пойманные ссылки", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(CHANNEL, "Новые ссылки", NotificationManager.IMPORTANCE_HIGH),
         )
         val open = PendingIntent.getActivity(
             context,
@@ -35,18 +37,18 @@ object LinkAlert {
             Intent(Intent.ACTION_VIEW, Uri.parse(link.url)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val text = listOf(entry.author, entry.preview).filter { it.isNotBlank() }.joinToString(": ")
+        val post = listOf(entry.author.name, entry.preview).filter { it.isNotBlank() }.joinToString(": ")
         val notification = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_ticket)
-            .setColor(context.getColor(R.color.icon_background))
-            // Домен в заголовке: видно, куда ведёт ссылка, ещё до нажатия.
-            .setContentTitle("Ссылка на ${link.host}")
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(context.getColor(R.color.orange))
+            .setContentTitle("${link.service ?: link.host}: новая ссылка")
+            .setContentText(post)
+            // Адрес целиком: видно, куда ведёт ссылка, ещё до нажатия.
+            .setStyle(Notification.BigTextStyle().bigText("${link.address}\n$post"))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        // Одинаковая ссылка заменяет старый сигнал, а не добавляет новый.
+        // Одинаковая ссылка заменяет старое уведомление, а не добавляет новое.
         manager(context).notify(link.url.hashCode(), notification)
     }
 }

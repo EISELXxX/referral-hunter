@@ -50,6 +50,14 @@ class XPostTest {
     }
 
     @Test
+    fun `author name does not include the action`() {
+        val like = x("thx so much", title = "Daily liked your reply")
+        assertEquals("Daily", like.author.name)
+        assertEquals("liked your reply", like.action)
+        assertEquals("Daily AI Deals", x(longPost).author.name)
+    }
+
+    @Test
     fun `reactions in X are not posts`() {
         assertEquals(Kind.LIKE, x("thx so much", title = "Daily liked your reply").kind)
         assertEquals(Kind.OTHER, x("", title = "Daily followed you").kind)

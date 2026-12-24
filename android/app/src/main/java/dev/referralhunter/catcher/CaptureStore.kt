@@ -8,8 +8,8 @@ import android.database.sqlite.SQLiteOpenHelper
 data class StoredCapture(val id: Long, val capture: Capture)
 
 /** Хранит записи в закрытой памяти приложения. */
-class CaptureStore private constructor(context: Context) :
-    SQLiteOpenHelper(context, "captures.db", null, 1) {
+class CaptureStore internal constructor(context: Context) :
+    SQLiteOpenHelper(context, "captures.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -26,9 +26,25 @@ class CaptureStore private constructor(context: Context) :
             )
             """.trimIndent(),
         )
+        createPictures(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    /** Записи при обновлении остаются на месте: добавляем только новую таблицу. */
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createPictures(db)
+    }
+
+    /** Аватарки: одна, самая новая, на каждого автора. */
+    private fun createPictures(db: SQLiteDatabase) = db.execSQL(
+        """
+        CREATE TABLE pictures (
+            package TEXT NOT NULL,
+            author TEXT NOT NULL,
+            image BLOB NOT NULL,
+            PRIMARY KEY (package, author)
+        )
+        """.trimIndent(),
+    )
 
     /** Возвращает true, если запись новая. */
     fun add(capture: Capture): Boolean {
@@ -78,10 +94,29 @@ class CaptureStore private constructor(context: Context) :
 
     fun clear() {
         writableDatabase.delete("captures", null, null)
+        writableDatabase.delete("pictures", null, null)
+    }
+
+    fun savePicture(author: Author, image: ByteArray) {
+        val values = ContentValues().apply {
+            put("package", author.packageName)
+            put("author", author.name)
+            put("image", image)
+        }
+        writableDatabase.insertWithOnConflict("pictures", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun pictures(): Map<Author, ByteArray> = readableDatabase.query(
+        "pictures", arrayOf("package", "author", "image"), null, null, null, null, null,
+    ).use { row ->
+        buildMap {
+            while (row.moveToNext()) put(Author(row.getString(0), row.getString(1)), row.getBlob(2))
+        }
     }
 
     companion object {
-        @Volatile private var instance: CaptureStore? = null
+        /** Меняют только тесты: каждый начинает с пустой базы. */
+        @Volatile internal var instance: CaptureStore? = null
 
         /** Одна база на приложение: её используют и служба, и экран. */
         fun get(context: Context): CaptureStore = instance ?: synchronized(this) {

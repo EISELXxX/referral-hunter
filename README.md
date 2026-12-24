@@ -5,12 +5,14 @@ A personal Telegram bot that spots free passes, promo codes and credits for AI s
 [Русская версия](README.ru.md)
 
 <p>
-  <img src="docs/images/list.png" width="240" alt="List of caught posts, one with a claude.ai invite link">
-  <img src="docs/images/details.png" width="240" alt="A single post with its link and actions">
-  <img src="docs/images/dark.png" width="240" alt="The same list in the dark theme">
+  <img src="docs/images/list.png" width="240" alt="Feed with a fresh Claude invite in a bright orange block on top">
+  <img src="docs/images/details.png" width="240" alt="A post with three links: an unknown site in grey, GitHub Copilot in orange and a cut-off link in outline">
+  <img src="docs/images/dark.png" width="240" alt="Dark theme with a fresh Perplexity invite">
 </p>
 
 *Referral Catcher, the companion Android app. The app and the bot currently speak Russian. Posts in the screenshots are made up.*
+
+Orange in the app marks what is new. A fresh link to an official site stays on top of the feed for three hours, and its colour fades to grey within a day. Links to unknown sites are always grey.
 
 ## Why
 
@@ -121,5 +123,7 @@ Bug reports and pull requests are welcome. The most useful report is a post the 
 ## License
 
 [MIT](LICENSE). This project is not affiliated with any of the services it mentions.
+
+The Android app includes the [TikTok Sans](https://github.com/tiktok/TikTokSans) font under the [SIL Open Font License 1.1](android/licenses/TikTokSans-OFL.txt).
 
 Built with [Claude Code](https://claude.com/claude-code).

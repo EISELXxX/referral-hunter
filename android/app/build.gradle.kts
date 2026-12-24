@@ -11,8 +11,8 @@ android {
         applicationId = "dev.referralhunter.catcher"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 6
+        versionName = "0.5.0"
     }
 
     buildTypes {
@@ -31,6 +31,9 @@ android {
         compose = true
     }
 
+    // Лицензия шрифта должна лежать и внутри APK.
+    sourceSets["main"].assets.directories.add("../licenses")
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -38,7 +41,12 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        unitTests.all { it.maxParallelForks = 3 }
+        unitTests.all {
+            it.maxParallelForks = 3
+            // ServicesTest сверяет списки с ботом. Без этой строки Gradle не заметит, что они изменились.
+            it.inputs.files("../../bot/src/referral_hunter/services.py", "../../bot/src/referral_hunter/safety.py")
+                .withPathSensitivity(PathSensitivity.NONE)
+        }
     }
 }
 
@@ -47,7 +55,6 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core:1.7.8")
 
     testImplementation("junit:junit:4.13.2")
     // Экраны рисуются прямо на ПК, без телефона и эмулятора.

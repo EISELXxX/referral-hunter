@@ -5,12 +5,14 @@
 [English version](README.md)
 
 <p>
-  <img src="docs/images/list.png" width="240" alt="Список пойманных постов, в одном ссылка-приглашение claude.ai">
-  <img src="docs/images/details.png" width="240" alt="Один пост со ссылкой и действиями">
-  <img src="docs/images/dark.png" width="240" alt="Тот же список в тёмной теме">
+  <img src="docs/images/list.png" width="240" alt="Лента, над ней свежее приглашение Claude на ярко-оранжевом блоке">
+  <img src="docs/images/details.png" width="240" alt="Пост с тремя ссылками: незнакомый сайт серый, GitHub Copilot оранжевый, обрезанная ссылка в рамке">
+  <img src="docs/images/dark.png" width="240" alt="Тёмная тема со свежим приглашением Perplexity">
 </p>
 
 *Приложение Referral Catcher для Android. Посты на снимках выдуманы.*
+
+Оранжевым в приложении отмечено новое. Свежая ссылка на официальный сайт три часа стоит над лентой, а за сутки её цвет остывает до серого. Ссылки на незнакомые сайты всегда серые.
 
 ## Зачем
 
@@ -54,3 +56,5 @@
 - Не активируем пропуски автоматически и не создаём для этого аккаунты.
 
 Планы, отклонённые варианты и причины: [docs/PLAN.md](docs/PLAN.md). Лицензия: [MIT](LICENSE). Проект не связан с упомянутыми сервисами.
+
+В приложении использован шрифт [TikTok Sans](https://github.com/tiktok/TikTokSans), его лицензия: [SIL Open Font License 1.1](android/licenses/TikTokSans-OFL.txt).

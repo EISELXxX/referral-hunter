@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,24 +20,36 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import dev.referralhunter.catcher.ui.CatchActions
-import dev.referralhunter.catcher.ui.CatchScreen
-import dev.referralhunter.catcher.ui.CatchState
+import androidx.lifecycle.repeatOnLifecycle
 import dev.referralhunter.catcher.ui.CatcherTheme
-import dev.referralhunter.catcher.ui.DetailActions
-import dev.referralhunter.catcher.ui.EntryDetails
+import dev.referralhunter.catcher.ui.FeedActions
+import dev.referralhunter.catcher.ui.FeedScreen
+import dev.referralhunter.catcher.ui.FeedState
+import dev.referralhunter.catcher.ui.Notice
+import dev.referralhunter.catcher.ui.Pictures
+import dev.referralhunter.catcher.ui.PostActions
+import dev.referralhunter.catcher.ui.PostSheet
+import dev.referralhunter.catcher.ui.SettingsActions
+import dev.referralhunter.catcher.ui.SettingsSheet
 import dev.referralhunter.catcher.ui.SetupScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,23 +60,42 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
     private val snackbar = SnackbarHostState()
 
-    private var hasAccess by mutableStateOf(true)
-    private var state by mutableStateOf(CatchState())
+    private var state by mutableStateOf(FeedState())
     private var selected by mutableStateOf<Entry?>(null)
+    private var settingsOpen by mutableStateOf(false)
     private var loading: Job? = null
+
+    private val feedActions = FeedActions(
+        open = { selected = it },
+        openLink = ::openLink,
+        openSource = ::openSource,
+        openApp = ::openApp,
+        openSettings = { settingsOpen = true },
+        accept = ::accept,
+        dismiss = ::markAnswered,
+    )
 
     private val exportFile = registerForActivityResult(CreateDocument("application/octet-stream")) { target ->
         if (target != null) export(target)
     }
 
     private val askToNotify = registerForActivityResult(RequestPermission()) { granted ->
-        if (granted) refresh() else say("Без разрешения сигнал не придёт. Включи уведомления в настройках приложения.")
+        if (granted) refresh() else sayNotificationsBlocked()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent { CatcherTheme { Content() } }
+        lifecycleScope.launch {
+            // Пока экран открыт, возраст ссылок обновляется сам.
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    state = state.copy(now = System.currentTimeMillis())
+                    delay(30_000)
+                }
+            }
+        }
     }
 
     override fun onStart() {
@@ -75,7 +107,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         CatcherService.onChange = ::refresh
         refresh()
-        if (hasAccess && !CatcherService.isConnected) {
+        if (state.hasAccess && !CatcherService.isConnected) {
             NotificationListenerService.requestRebind(listener)
         }
     }
@@ -90,76 +122,84 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
-    @androidx.compose.runtime.Composable
+    @Composable
     private fun Content() {
-        if (!hasAccess) {
-            SetupScreen(onGrant = ::openAccessSettings, onAppSettings = ::openAppSettings)
+        // Если посты уже есть, их видно и без доступа, а о доступе напомнит подсказка.
+        if (state.loaded && !state.hasAccess && state.entries.isEmpty()) {
+            SetupScreen(onGrant = ::openAccessSettings, onAppInfo = ::openAppInfo)
             return
         }
-        CatchScreen(
-            state,
-            CatchActions(
-                open = { selected = it },
-                openLink = ::openLink,
-                export = { exportFile.launch("notifications.jsonl") },
-                clear = { change { store.clear() } },
-                fixBattery = ::openAppSettings,
-                fixAccess = ::openAccessSettings,
-                setLinkAlerts = ::setLinkAlerts,
-            ),
-            snackbar,
-        )
+        FeedScreen(state, feedActions, snackbar)
         selected?.let { entry ->
-            ModalBottomSheet(
-                onDismissRequest = { selected = null },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            ) {
-                EntryDetails(
-                    entry,
-                    sourceLabel = sourceLabel(entry),
-                    DetailActions(
+            Sheet(onClosed = { selected = null }) { close ->
+                PostSheet(
+                    entry, state.pictures, state.now, sourceLabel(entry),
+                    PostActions(
                         openLink = { openLink(entry, it) },
+                        copyLink = { copy(it.url, close) },
                         openSource = { openSource(entry) },
-                        copyLinks = {
-                            copy(entry.links.filter { it.complete }.joinToString("\n") { it.url })
-                        },
-                        copyText = { copy(entry.text) },
-                        delete = { delete(entry) },
+                        copyText = { copy(entry.text, close) },
+                        delete = { close(); delete(entry) },
+                    ),
+                )
+            }
+        }
+        if (settingsOpen) {
+            Sheet(onClosed = { settingsOpen = false }) { close ->
+                SettingsSheet(
+                    state,
+                    version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(),
+                    SettingsActions(
+                        setLinkAlerts = ::setLinkAlerts,
+                        openAccess = ::openAccessSettings,
+                        openAppInfo = ::openAppInfo,
+                        export = { close(); exportFile.launch("notifications.jsonl") },
+                        clear = { close(); change { store.clear() } },
                     ),
                 )
             }
         }
     }
 
-    private fun setLinkAlerts(on: Boolean) {
-        LinkAlert.setWanted(this, on)
-        refresh()
-        if (!on || LinkAlert.isOn(this)) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            openAppSettings()
+    /** Нижняя панель. [content] получает функцию, которая плавно её закрывает. */
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun Sheet(onClosed: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
+        ModalBottomSheet(onDismissRequest = onClosed, sheetState = sheet) {
+            content { scope.launch { sheet.hide() }.invokeOnCompletion { onClosed() } }
         }
     }
 
+    // Данные
+
     private fun refresh() {
-        hasAccess = getSystemService(NotificationManager::class.java)
-            .isNotificationListenerAccessGranted(listener)
         state = state.copy(
+            hasAccess = getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener),
             connected = CatcherService.isConnected,
             linkAlerts = LinkAlert.isOn(this),
-            batteryUnrestricted = getSystemService(PowerManager::class.java)
-                .isIgnoringBatteryOptimizations(packageName),
+            runsInBackground = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+            answered = Notice.entries.filter { prefs.getBoolean(it.name, false) }.toSet(),
         )
         loading?.cancel()
         loading = lifecycleScope.launch {
-            val entries = withContext(Dispatchers.IO) {
-                store.all().filterNot { it.capture.isBlank }.map { Entry.from(it.id, it.capture) }
-            }
-            state = state.copy(entries = entries, loaded = true)
+            val (entries, pictures) = withContext(Dispatchers.IO) { loadEntries() to loadPictures() }
+            state = state.copy(entries = entries, pictures = pictures, loaded = true, now = System.currentTimeMillis())
         }
     }
+
+    private fun loadEntries(): List<Entry> =
+        store.all().filterNot { it.capture.isBlank }.map { Entry.from(it.id, it.capture) }
+
+    private fun loadPictures() = Pictures(
+        authors = store.pictures().mapNotNull { (author, image) ->
+            BitmapFactory.decodeByteArray(image, 0, image.size)?.let { author to it.asImageBitmap() }
+        }.toMap(),
+        apps = WATCHED_APPS.keys.mapNotNull { name ->
+            runCatching { name to packageManager.getApplicationIcon(name).toSquare(APP_ICON_SIZE).asImageBitmap() }.getOrNull()
+        }.toMap(),
+    )
 
     private fun change(action: () -> Unit) {
         lifecycleScope.launch {
@@ -169,13 +209,71 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun delete(entry: Entry) {
-        selected = null
         change { store.delete(entry.id) }
+        say("Удалено", "Отменить") { change { store.add(entry.capture) } }
+    }
+
+    private fun export(target: Uri) {
         lifecycleScope.launch {
-            val result = snackbar.showSnackbar("Запись удалена", actionLabel = "Вернуть")
-            if (result == SnackbarResult.ActionPerformed) change { store.add(entry.capture) }
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val captures = store.all()
+                    val output = checkNotNull(contentResolver.openOutputStream(target, "wt"))
+                    output.bufferedWriter().use { writer ->
+                        captures.forEach { writer.appendLine(it.capture.toJson().toString()) }
+                    }
+                    captures.size
+                }.getOrNull()
+            }
+            say(
+                if (saved == null) "Не удалось сохранить файл"
+                else plural(saved, "Сохранён $saved пост", "Сохранено $saved поста", "Сохранено $saved постов"),
+            )
         }
     }
+
+    // Подсказки и настройки
+
+    private fun accept(notice: Notice) = when (notice) {
+        Notice.NO_ACCESS, Notice.DISCONNECTED -> openAccessSettings()
+        Notice.ALERTS -> setLinkAlerts(true)
+        Notice.BACKGROUND -> openAppInfo()
+    }
+
+    private fun markAnswered(notice: Notice) {
+        prefs.edit().putBoolean(notice.name, true).apply()
+        refresh()
+    }
+
+    private fun setLinkAlerts(on: Boolean) {
+        LinkAlert.setWanted(this, on)
+        markAnswered(Notice.ALERTS)
+        if (!on || LinkAlert.isOn(this)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            sayNotificationsBlocked()
+        }
+    }
+
+    private fun sayNotificationsBlocked() {
+        settingsOpen = false
+        say("Уведомления запрещены в настройках Android", "Настройки") {
+            launch(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    private fun openAccessSettings() {
+        // Сразу страница этого приложения. Если её нет, общий список.
+        val page = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener.flattenToString())
+        runCatching { startActivity(page) }
+            .onFailure { launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+    }
+
+    private fun openAppInfo() = launch(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+    )
 
     // Переходы наружу
 
@@ -185,22 +283,26 @@ class MainActivity : ComponentActivity() {
 
     private fun sourceLabel(entry: Entry): String = when {
         CatcherService.openIntentFor(entry.capture) != null -> "Открыть в ${entry.capture.appName}"
-        profileOf(entry) != null -> "Открыть профиль автора"
-        searchInX(entry) != null -> "Найти пост в X"
+        profileOf(entry) != null -> "Открыть профиль"
+        searchInX(entry) != null -> "Найти в X"
         else -> "Открыть ${entry.capture.appName}"
     }
 
     private fun openSource(entry: Entry) {
         val original = CatcherService.openIntentFor(entry.capture)
         if (original != null && send(original)) return
-        val intent = (profileOf(entry) ?: searchInX(entry))?.let { Intent(Intent.ACTION_VIEW, it) }
-            ?: packageManager.getLaunchIntentForPackage(entry.capture.packageName)
-        if (intent != null) launch(intent) else say("${entry.capture.appName} не установлен")
+        val page = profileOf(entry) ?: searchInX(entry)
+        if (page != null) launch(Intent(Intent.ACTION_VIEW, page)) else openApp(entry.capture.packageName)
+    }
+
+    private fun openApp(packageName: String) {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)
+        if (intent != null) launch(intent) else say("${WATCHED_APPS[packageName]} не установлен")
     }
 
     /** В Threads заголовок уведомления - это имя пользователя. В X там может быть любое имя. */
     private fun profileOf(entry: Entry): Uri? {
-        val name = entry.capture.title
+        val name = entry.author.name
         if (entry.capture.appName != "Threads" || !name.matches(USERNAME)) return null
         return Uri.parse("https://www.threads.com/@$name")
     }
@@ -229,45 +331,30 @@ class MainActivity : ComponentActivity() {
     }.isSuccess
 
     private fun launch(intent: Intent) {
-        runCatching { startActivity(intent) }.onFailure { say("Нет приложения, которое может это открыть") }
+        runCatching { startActivity(intent) }.onFailure { say("Не найдено приложение, чтобы открыть ссылку") }
     }
 
-    private fun openAccessSettings() = launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-
-    private fun openAppSettings() = launch(
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
-    )
-
-    private fun copy(text: String) {
+    /** Android 13 и новее сам показывает, что текст скопирован. */
+    private fun copy(text: String, close: () -> Unit) {
         getSystemService(ClipboardManager::class.java)
             .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
-        selected = null
-        // Android 13+ сам показывает, что текст скопирован.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) say("Скопировано")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+        close()
+        say("Скопировано")
     }
 
-    private fun export(target: Uri) {
+    private fun say(message: String, action: String? = null, onAction: () -> Unit = {}) {
         lifecycleScope.launch {
-            val message = withContext(Dispatchers.IO) {
-                runCatching {
-                    val captures = store.all()
-                    val output = checkNotNull(contentResolver.openOutputStream(target, "wt"))
-                    output.bufferedWriter().use { writer ->
-                        captures.forEach { writer.appendLine(it.capture.toJson().toString()) }
-                    }
-                    "Сохранено записей: ${captures.size}"
-                }.getOrElse { "Файл не сохранён. Выбери другую папку и попробуй ещё раз." }
-            }
-            snackbar.showSnackbar(message)
+            // Новое сообщение важнее старого, очередь не копим.
+            snackbar.currentSnackbarData?.dismiss()
+            val duration = if (action == null) SnackbarDuration.Short else SnackbarDuration.Long
+            if (snackbar.showSnackbar(message, action, duration = duration) == SnackbarResult.ActionPerformed) onAction()
         }
-    }
-
-    private fun say(message: String) {
-        lifecycleScope.launch { snackbar.showSnackbar(message) }
     }
 
     private companion object {
         const val SEEN_UNTIL = "seenUntil"
+        const val APP_ICON_SIZE = 144
         val USERNAME = Regex("[A-Za-z0-9._]{1,30}")
     }
 }

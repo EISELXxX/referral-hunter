@@ -1,5 +1,8 @@
 package dev.referralhunter.catcher
 
+import dev.referralhunter.catcher.ui.about
+import dev.referralhunter.catcher.ui.glued
+import dev.referralhunter.catcher.ui.withDots
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -67,9 +70,13 @@ class EntryTest {
     }
 
     @Test
-    fun `preview hides links but keeps the rest`() {
-        assertEquals("Free pass, hurry", entry("Free pass, https://claude.ai/r/1 hurry").preview)
+    fun `preview hides links at the end and shortens them in the middle`() {
+        assertEquals("Free pass, claude.ai hurry", entry("Free pass, https://claude.ai/r/1 hurry").preview)
+        assertEquals("First claude.ai, then this", entry("First https://claude.ai/r/1, then this (https://cursor.com/r/2)").preview)
+        assertEquals("Free pass", entry("Free pass https://claude.ai/r/1\nhttps://cursor.com/r/2").preview)
         assertEquals("", entry("https://claude.ai/r/1").preview)
+        assertEquals("Two at once: claude.ai and cursor.com", entry("Two at once: https://claude.ai/r/1 and https://cursor.com/r/2").preview)
+        assertEquals("Подробности на claude.ai", entry("Подробности на https://claude.ai/r/1").preview)
         assertEquals("ask jane.doe", entry("ask jane.doe").preview)
     }
 
@@ -90,7 +97,51 @@ class EntryTest {
         assertEquals(1, all.count(Filter.POSTS::accepts))
         assertEquals(1, all.count(Filter.REPLIES::accepts))
         assertEquals(1, all.search("AI.DEALS pass").size)
-        assertEquals("carol", all.search("carol").single().author)
+        assertEquals("carol", all.search("carol").single().author.name)
         assertEquals(3, all.search("  ").size)
+    }
+
+    @Test
+    fun `empty lines are left out of the preview only`() {
+        val post = entry("Hello everyone,\n\n\nnew  pass  today")
+        assertEquals("Hello everyone,\nnew pass today", post.preview)
+        assertEquals("Hello everyone,\n\n\nnew  pass  today", post.message)
+    }
+
+    @Test
+    fun `cut text is told apart from a cut link`() {
+        assertTrue(entry("Free Claude pass for ever…").textIsCut)
+        assertFalse(entry("take https://claude.ai/refer…").textIsCut)
+        assertFalse(entry("Free Claude pass").textIsCut)
+        assertEquals("one two…", "one two... ".withDots())
+        assertEquals("one two…", "one two…".withDots())
+        assertEquals("one two…", "one two".withDots())
+    }
+
+    @Test
+    fun `card keeps a cut link in the text and hides a whole one`() {
+        assertEquals("Free pass", entry("Free pass https://claude.ai/r/1").message)
+        assertEquals("Free pass https://claude.ai/re…", entry("Free pass https://claude.ai/re…").message)
+        assertEquals("Free pass", entry("Free pass https://claude.ai/re…").preview)
+    }
+
+    /** Текст в лайке - наш собственный ответ, а не новый пост автора. */
+    @Test
+    fun `link inside a like is not a find`() {
+        val like = entry("Liked your reply: look https://claude.ai/r/1", tag = null)
+        assertTrue(like.links.isEmpty())
+        assertFalse(Filter.LINKS.accepts(like))
+    }
+
+    @Test
+    fun `short words do not hang at the end of a line`() {
+        assertEquals("Доступ к\u00A0уведомлениям, и\u00A0ещё нажми\u00A0⋮\u00A0там", "Доступ к уведомлениям, и ещё нажми ⋮ там".glued())
+        assertEquals("«Без\u00A0ограничений»", "«Без ограничений»".glued())
+    }
+
+    @Test
+    fun `says who is answered`() {
+        assertEquals("В ответ jane.doe", about(entry("Replied to jane.doe: soon")))
+        assertNull(about(entry("New post")))
     }
 }
