@@ -1,0 +1,21 @@
+# Секреты
+.env
+*.env
+!.env.example
+
+# Личные данные: выгрузки уведомлений и база находок
+*.jsonl
+bot/tests/private/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Настройки на этом ПК
+.claude/settings.local.json
