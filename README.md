@@ -137,4 +137,4 @@ Bug reports and pull requests are welcome. The most useful report is a post the 
 
 The Android app includes the [TikTok Sans](https://github.com/tiktok/TikTokSans) font under the [SIL Open Font License 1.1](android/licenses/TikTokSans-OFL.txt). Screenshots are read by [Tesseract](https://github.com/tesseract-ocr/tesseract), see the [notices](android/licenses/Tesseract-NOTICE.txt).
 
-Built with [Claude Code](https://claude.com/claude-code).
+
