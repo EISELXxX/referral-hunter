@@ -86,10 +86,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import dev.referralhunter.catcher.Entry
 import dev.referralhunter.catcher.Filter
+import dev.referralhunter.catcher.Find
 import dev.referralhunter.catcher.Link
+import dev.referralhunter.catcher.BlogCheck
 import dev.referralhunter.catcher.WATCHED_APPS
 import dev.referralhunter.catcher.ageText
-import dev.referralhunter.catcher.freshLink
+import dev.referralhunter.catcher.freshFind
 import dev.referralhunter.catcher.search
 import java.time.LocalDate
 import kotlinx.coroutines.delay
@@ -105,6 +107,9 @@ data class FeedState(
     val connected: Boolean = true,
     val runsInBackground: Boolean = true,
     val linkAlerts: Boolean = false,
+    /** Читать ли блоги сервисов. */
+    val blogs: Boolean = true,
+    val blogCheck: BlogCheck? = null,
     /** Вопросы, на которые уже ответили. */
     val answered: Set<Notice> = emptySet(),
     /** Всё, что пришло позже, помечаем точкой. */
@@ -116,7 +121,7 @@ data class FeedState(
 enum class Notice(val text: String, val action: String, val dismiss: String? = null) {
     NO_ACCESS("Новые посты не приходят: доступ к уведомлениям выключен.", "Включить"),
     DISCONNECTED("Новые посты не приходят. Выключи доступ к уведомлениям и включи его снова.", "Открыть настройки"),
-    ALERTS("Уведомлять о новых ссылках?", "Включить", dismiss = "Не надо"),
+    ALERTS("Уведомлять о раздачах?", "Включить", dismiss = "Не надо"),
     BACKGROUND(
         "Android может остановить приложение в фоне. Чтобы этого не было, открой раздел «Батарея» и выбери «Без ограничений».",
         "Открыть настройки",
@@ -127,6 +132,7 @@ enum class Notice(val text: String, val action: String, val dismiss: String? = n
 class FeedActions(
     val open: (Entry) -> Unit = {},
     val openLink: (Entry, Link) -> Unit = { _, _ -> },
+    val copyCode: (String) -> Unit = {},
     val openSource: (Entry) -> Unit = {},
     val openApp: (packageName: String) -> Unit = {},
     val openSettings: () -> Unit = {},
@@ -151,16 +157,16 @@ fun FeedScreen(
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(enabled = query != null) { query = null }
 
-    val fresh = remember(state.entries, state.now) { freshLink(state.entries, state.now) }
-    val age = fresh?.let { (entry, _) -> state.now - entry.capture.postedAt } ?: 0
+    val fresh = remember(state.entries, state.now) { freshFind(state.entries, state.now) }
+    val age = fresh?.let { state.now - it.entry.capture.postedAt } ?: 0
     val steel = colors.surfaceVariant
     val hot = plateColor(age)
-    // Новая ссылка разогревается от стали до своего цвета.
-    val heat = remember(fresh?.first?.id) { Animatable(0f) }
+    // Новая находка разогревается от стали до своего цвета.
+    val heat = remember(fresh?.entry?.id) { Animatable(0f) }
     LaunchedEffect(heat) { heat.animateTo(1f, tween(900)) }
     val plate = { lerp(steel, hot, heat.value) }
 
-    // Пока ссылка на экране, шапка - её продолжение. Потом шапка становится обычной.
+    // Пока находка на экране, шапка - её продолжение. Потом шапка становится обычной.
     val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
     val onPlate = fresh != null && query == null && atTop
     // После поиска шапка появляется сразу в нужном цвете, поэтому анимация начинается заново.
@@ -198,11 +204,12 @@ fun FeedScreen(
         if (text != null) {
             SearchResults(text, state, actions, bottom, body)
         } else {
-            Feed(state, actions, fresh, filter, { filter = it }, list, bottom, body) { (entry, link) ->
-                FreshLink(
-                    entry, link, plate, inkOn(hot), hot, state.pictures,
-                    onOpen = { actions.openLink(entry, link) },
-                    onDetails = { actions.open(entry) },
+            Feed(state, actions, fresh, filter, { filter = it }, list, bottom, body) { find ->
+                FreshFind(
+                    find, plate, inkOn(hot), hot, state.pictures,
+                    onOpen = { actions.openLink(find.entry, it) },
+                    onCopyCode = actions.copyCode,
+                    onDetails = { actions.open(find.entry) },
                 )
             }
         }
@@ -213,33 +220,33 @@ fun FeedScreen(
 private fun Feed(
     state: FeedState,
     actions: FeedActions,
-    fresh: Pair<Entry, Link>?,
+    fresh: Find?,
     filter: Filter,
     onFilter: (Filter) -> Unit,
     list: LazyListState,
     padding: PaddingValues,
     modifier: Modifier,
-    freshLink: @Composable (Pair<Entry, Link>) -> Unit,
+    freshFind: @Composable (Find) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val freshId = fresh?.first?.id
+    val freshId = fresh?.entry?.id
     val days = remember(state.entries, freshId, filter) {
         state.entries.filter { it.id != freshId && filter.accepts(it) }.byDay()
     }
-    val links = remember(state.entries) { state.entries.count(Filter.LINKS::accepts) }
+    val finds = remember(state.entries) { state.entries.count(Filter.FINDS::accepts) }
     val notice = currentNotice(state)
 
-    // Ссылка встаёт над лентой. Если лента не прокручена, сразу показываем её.
+    // Находка встаёт над лентой. Если лента не прокручена, сразу показываем её.
     LaunchedEffect(freshId) {
         if (freshId != null && list.firstVisibleItemIndex <= 1 && list.firstVisibleItemScrollOffset == 0) {
             list.animateScrollToItem(0)
         }
     }
     LazyColumn(modifier, list, contentPadding = padding) {
-        if (fresh != null) item(key = "fresh") { freshLink(fresh) }
+        if (fresh != null) item(key = "fresh") { freshFind(fresh) }
         if (state.entries.isNotEmpty()) {
             stickyHeader(key = "tabs") {
-                Tabs(filter, links) { chosen ->
+                Tabs(filter, finds) { chosen ->
                     onFilter(chosen)
                     // Вкладки остаются под пальцем, а новая лента начинается сначала.
                     val tabs = if (fresh != null) 1 else 0
@@ -251,7 +258,7 @@ private fun Feed(
         when {
             state.entries.isEmpty() -> item(key = "start") { Start(state, actions) }
             days.isEmpty() -> item(key = "nothing") {
-                Nothing(emptyText(filter, others = fresh != null && filter.accepts(fresh.first)))
+                Nothing(emptyText(filter, others = fresh != null && filter.accepts(fresh.entry)))
             }
             else -> posts(days, state, actions)
         }
@@ -263,7 +270,7 @@ private fun List<Entry>.byDay(): Map<LocalDate, List<Entry>> = groupBy { dayOf(i
 /** [others] - одна подходящая запись уже стоит над лентой. */
 private fun emptyText(filter: Filter, others: Boolean): String {
     val what = when (filter) {
-        Filter.LINKS -> "ссылок"
+        Filter.FINDS -> "раздач"
         Filter.REPLIES -> "ответов"
         else -> "постов"
     }
@@ -282,7 +289,7 @@ private fun SearchResults(query: String, state: FeedState, actions: FeedActions,
     }
 }
 
-/** Пока под шапкой свежая ссылка, вместо названия экрана стоит её возраст. */
+/** Пока под шапкой свежая находка, вместо названия экрана стоит её возраст. */
 @Composable
 private fun TopBar(
     age: String,
@@ -365,7 +372,7 @@ private fun SearchBar(query: String, onChange: (String) -> Unit, onClose: () -> 
 }
 
 @Composable
-private fun Tabs(selected: Filter, links: Int, onSelect: (Filter) -> Unit) {
+private fun Tabs(selected: Filter, finds: Int, onSelect: (Filter) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().background(colors.background)) {
         Row(
@@ -387,7 +394,7 @@ private fun Tabs(selected: Filter, links: Int, onSelect: (Filter) -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (tab == Filter.LINKS && links > 0) "${tab.label} $links" else tab.label,
+                        if (tab == Filter.FINDS && finds > 0) "${tab.label} $finds" else tab.label,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (on) colors.onBackground else colors.onSurfaceVariant,
                     )

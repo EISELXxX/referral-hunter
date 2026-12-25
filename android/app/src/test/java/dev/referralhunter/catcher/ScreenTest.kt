@@ -73,7 +73,7 @@ abstract class ScreenTest {
         entry(4, "ai.deals", "Liked your reply: thx so much", 46, bell = false),
         entry(5, "Cursor Deals", "Месяц Pro бесплатно для студентов https://cursor.com/students", 1500, X),
         entry(6, "free.credits", "Собрал все актуальные кредиты на сегодня. OpenRouter даёт бонус новым аккаунтам", 1602),
-        entry(7, "free.credits", "Условия и сроки тут: lovable.dev/spring-cred…", 3000),
+        entry(7, "free.credits", "Кредиты Lovable бесплатно, условия тут: lovable.dev/spring-cred…", 3000),
     )
 
     /** Картинки для снимков: четыре нарисованные аватарки и два значка приложений. */

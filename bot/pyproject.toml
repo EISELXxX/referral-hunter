@@ -1,6 +1,6 @@
 [project]
 name = "referral-hunter"
-version = "0.1.0"
+version = "0.2.0"
 description = "Личный бот, который находит бесплатные пропуска и промокоды AI-сервисов"
 requires-python = ">=3.12"
 dependencies = []

@@ -5,7 +5,7 @@ import kotlin.math.ln
 private const val MINUTE = 60_000L
 private const val HOUR = 60 * MINUTE
 
-/** Столько свежая ссылка стоит над лентой. */
+/** Столько свежая находка стоит над лентой. */
 const val FRESH_FOR = 3 * HOUR
 
 /** 1 - только что пришла, 0 - прошли сутки. Первые часы свежесть падает быстро, потом медленнее. */
@@ -38,9 +38,17 @@ fun plural(count: Int, one: String, few: String, many: String): String {
     }
 }
 
-/** Самая свежая ссылка на известный сервис. Незнакомые сайты наверх не поднимаем. */
-fun freshLink(entries: List<Entry>, now: Long): Pair<Entry, Link>? = entries
-    .filter { now - it.capture.postedAt < FRESH_FOR }
-    .firstNotNullOfOrNull { entry ->
-        entry.links.firstOrNull { it.complete && it.service != null }?.let { entry to it }
-    }
+/** То, чем можно воспользоваться прямо сейчас: ссылка или промокод из поста. */
+data class Find(val entry: Entry, val link: Link?, val codes: List<String>) {
+    val title: String get() = link?.title ?: entry.verdict?.services?.firstOrNull() ?: "Промокод"
+}
+
+/** null, если в посте нет раздачи или сначала её нужно проверить. */
+fun findIn(entry: Entry): Find? {
+    val verdict = entry.verdict?.takeIf { it.isReady } ?: return null
+    return Find(entry, verdict.bestLink ?: verdict.codes.firstOrNull()?.let(verdict.codeLinks::get), verdict.codes)
+}
+
+/** Самая свежая находка: она стоит над лентой. */
+fun freshFind(entries: List<Entry>, now: Long): Find? =
+    entries.filter { now - it.capture.postedAt < FRESH_FOR }.firstNotNullOfOrNull(::findIn)

@@ -82,7 +82,7 @@ class FeedScreenTest : ScreenTest() {
     fun `calm feed and its tabs`() {
         showFeed("calm", state.copy(entries = entries.drop(1)))
         rule.onNodeWithText("Лента").assertIsDisplayed()
-        rule.onNodeWithText("Ссылки 2").assertIsDisplayed()
+        rule.onNodeWithText("Раздачи 3").assertIsDisplayed()
         rule.onNodeWithText("Ответы").performClick()
         rule.onNodeWithText("will post the link once it is live").assertIsDisplayed()
         rule.onNodeWithText("Cursor Deals").assertDoesNotExist()
@@ -109,10 +109,10 @@ class FeedScreenTest : ScreenTest() {
 
     @Test
     fun `empty tab says what is missing`() {
-        showFeed("no-links", state.copy(entries = entries.take(4)))
-        rule.onNodeWithText("Ссылки 1").performClick()
-        rule.onNodeWithText("Других ссылок нет").assertIsDisplayed()
-        save("no-links")
+        showFeed("no-finds", state.copy(entries = entries.take(4)))
+        rule.onNodeWithText("Раздачи 1").performClick()
+        rule.onNodeWithText("Других раздач нет").assertIsDisplayed()
+        save("no-finds")
     }
 
     @Test
@@ -181,20 +181,20 @@ class FeedScreenTest : ScreenTest() {
     fun `fresh link to an unknown site stays grey`() {
         val real = entry(10, "ai.deals", "https://claude.ai/r/1 https://cursor.com/r/2", 2)
         showFeed("unknown-and-known", state.copy(entries = listOf(real, fake)))
-        scrollTo("Незнакомый сайт")
-        assertEquals(LightColors.surfaceVariant, plateBehind("Незнакомый сайт"))
+        scrollTo("Не Claude")
+        assertEquals(LightColors.surfaceVariant, plateBehind("Не Claude"))
         assertEquals(Orange, plateBehind("2 минуты назад"))
     }
 
     @Test
-    fun `unknown site keeps its real name and stays in the feed`() {
+    fun `fake site keeps its real name and stays in the feed`() {
         val several = entry(
             10, "ai.deals",
             "Раздачи: https://claude.ai/r/1 https://cursor.com/r/2 https://lovable.dev/r/3 https://replit.com/r/4 https://x.ai/r/5", 300,
         )
         showFeed("unknown-site", state.copy(entries = listOf(fake, several)))
         rule.onNodeWithText("Лента").assertIsDisplayed()
-        rule.onNodeWithText("Незнакомый сайт").assertIsDisplayed()
+        rule.onNodeWithText("Не Claude").assertIsDisplayed()
         rule.onAllNodesWithText("claude-free-pass.promo-gifts.example", substring = true, useUnmergedTree = true).assertCountEquals(1)
         rule.onNodeWithText("Ещё 2 ссылки").assertExists()
     }
@@ -204,5 +204,80 @@ class FeedScreenTest : ScreenTest() {
         val post = "Две раздачи сразу: https://claude.ai/referral/A1b2C3 и https://cursor.com/invite?code=Z9y8X7"
         showFeed("several-fresh", state.copy(entries = listOf(entry(9, "Daily AI Deals", post, 70, X)) + entries.drop(1)), dark = true)
         rule.onNodeWithText("Ещё 1 ссылка").assertIsDisplayed()
+    }
+
+    /** Официальную ссылку открываем сразу, остальные сначала показываем в карточке вместе с объяснением. */
+    @Test
+    fun `only an official link opens from the feed`() {
+        val log = mutableListOf<String>()
+        val actions = FeedActions(open = { log += "карточка ${it.id}" }, openLink = { _, link -> log += link.host })
+        val posts = listOf(
+            entry(20, "ai.deals", "Free Perplexity Pro https://perplexity.ai/students", 300),
+            entry(21, "ai.deals", "Free ChatGPT Plus trial https://bit.ly/3xYz", 301),
+            entry(22, "ai.deals", "Free Claude pass https://claude-free.example/pass", 302),
+            entry(23, "ai.deals", "Buggy site, unlimited Grok https://grok.com/plans", 303),
+        )
+        showFeed("trust", state.copy(entries = posts), actions = actions)
+        for (title in listOf("Perplexity", "Короткая ссылка", "Не Claude", "Grok")) rule.onNodeWithText(title).performClick()
+        assertEquals(listOf("perplexity.ai", "карточка 21", "карточка 22", "карточка 23"), log)
+    }
+
+    @Test
+    fun `post says what is wrong with the offer`() {
+        val posts = listOf(
+            entry(20, "ai.deals", "Buggy site gives unlimited ChatGPT Business links", 300),
+            entry(21, "ai.deals", "Expired: free Claude pass https://claude.ai/referral/Qm4x", 301),
+            entry(22, "ai.deals", "Win free Perplexity Pro! Submit your entry https://perplexity.ai/contest", 302),
+            entry(23, "ai.deals", "Claude has a new release https://claude.ai/news", 303),
+        )
+        showFeed("notes", state.copy(entries = posts))
+        rule.onNodeWithText("Похоже на обход правил: аккаунт могут закрыть").assertIsDisplayed()
+        rule.onNodeWithText("Похоже, предложение закончилось").assertIsDisplayed()
+        rule.onNodeWithText("Это конкурс: приз получат не все").assertIsDisplayed()
+    }
+
+    @Test
+    fun `old offer and news are not coloured`() {
+        val posts = listOf(
+            entry(21, "ai.deals", "Expired: free Claude pass https://claude.ai/referral/Qm4x", 5),
+            entry(23, "ai.deals", "Grok has a new release https://x.ai/news", 6),
+        )
+        showFeed("grey-official", state.copy(entries = posts))
+        assertEquals(LightColors.surfaceVariant, plateBehind("Claude"))
+        assertEquals(LightColors.surfaceVariant, plateBehind("Grok"))
+    }
+
+    @Test
+    fun `promo code is copied from the top and from the feed`() {
+        val copied = mutableListOf<String>()
+        val posts = listOf(
+            entry(20, "ai.deals", "Replit promo code: SHIP2026", 5),
+            entry(21, "free.credits", "Perplexity Pro free: use code SPRING-26 on https://perplexity.ai/join", 50),
+        )
+        showFeed("codes", state.copy(entries = posts), actions = FeedActions(copyCode = { copied += it }))
+        rule.onNodeWithText("Скопировать промокод").performClick()
+        rule.onNodeWithText("SPRING-26").performClick()
+        assertEquals(listOf("SHIP2026", "SPRING-26"), copied)
+    }
+
+    @Test
+    fun manyCodes() {
+        var opened = ""
+        val text = "Держите гостевые коды Claude\nJIG48GHE8\nK2M9QX41T\nR8WZ3NLD5\nT5VB7MKQ2"
+        val posts = listOf(entry(20, "ai.deals", text, 5), entry(21, "free.credits", text.replace('2', '3'), 50))
+        showFeed("many-codes", state.copy(entries = posts), actions = FeedActions(openLink = { _, link -> opened = link.url }))
+        rule.onNodeWithText("Промокод JIG48GHE8, ещё 3").assertIsDisplayed()
+        rule.onNodeWithText("Ещё 1 промокод").assertExists()
+        rule.onNodeWithText("Открыть ссылку").performClick()
+        assertEquals("https://claude.ai/referral/JIG48GHE8", opened)
+        rule.onNodeWithText("K3M9QX41T").performClick()
+        assertEquals("https://claude.ai/referral/K3M9QX41T", opened)
+    }
+
+    @Test
+    fun codeAndLink() {
+        val post = entry(21, "free.credits", "Perplexity Pro free for a month, use code SPRING-26 https://perplexity.ai/join", 5)
+        showFeed("code-and-link", state.copy(entries = listOf(post) + entries.drop(1)))
+        rule.onNodeWithText("Промокод SPRING-26").assertIsDisplayed()
     }
 }

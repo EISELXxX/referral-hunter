@@ -1,10 +1,15 @@
 package dev.referralhunter.catcher
 
+import android.Manifest
+import android.app.Application
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -19,6 +24,7 @@ import dev.referralhunter.catcher.ui.Notice
 import dev.referralhunter.catcher.ui.glued
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -113,9 +119,9 @@ class AppTest {
             waitFor(Notice.ALERTS.text.glued())
             rule.onNodeWithText("Не надо").performClick()
             rule.onNodeWithContentDescription("Настройки").performClick()
-            waitFor("Уведомлять о новых ссылках")
-            rule.onNodeWithText("Уведомлять о новых ссылках").assertIsOff().performClick()
-            rule.onNodeWithText("Уведомлять о новых ссылках").assertIsOn()
+            waitFor("Уведомлять о раздачах")
+            rule.onNodeWithText("Уведомлять о раздачах").assertIsOff().performClick()
+            rule.onNodeWithText("Уведомлять о раздачах").assertIsOn()
             saveSheet("sheet-settings")
 
             rule.onNodeWithText("Удалить все посты").performClick()
@@ -123,5 +129,85 @@ class AppTest {
             rule.onNodeWithText("Удалить").performClick()
             waitFor("Постов пока нет")
         }
+    }
+
+    private fun check(intent: Intent) = ActivityScenario.launch<CheckActivity>(intent.setClass(context, CheckActivity::class.java).setType("text/plain"))
+
+    @Test
+    fun `text shared from another app gets a verdict`() {
+        check(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "Free Claude pass https://claude.ai/referral/A1b2")).use {
+            waitFor("Приглашение")
+            rule.onNodeWithText("Claude").assertIsDisplayed()
+            rule.onNodeWithText("Открыть ссылку").performClick()
+            assertEquals("https://claude.ai/referral/A1b2", shadowOf(context as Application).nextStartedActivity.dataString)
+        }
+    }
+
+    @Test
+    fun `selected text gets a verdict too`() {
+        check(Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, "Free Claude https://claude-free.example/x")).use {
+            waitFor("Осторожно")
+            rule.onNodeWithText("Не Claude").assertIsDisplayed()
+            rule.onNodeWithText("Открыть ссылку").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `sharing without a text does not break anything`() {
+        check(Intent(Intent.ACTION_SEND)).use { waitFor("Раздачи не видно") }
+    }
+
+    private fun share(action: String, reader: TextReader, vararg names: String): Intent {
+        CheckActivity.openReader = { reader }
+        val pictures = names.map { name ->
+            val file = File(context.cacheDir, name)
+            Bitmap.createBitmap(1080, 100, Bitmap.Config.ARGB_8888).run { file.outputStream().use { compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            Uri.fromFile(file)
+        }
+        val intent = Intent(action).setClass(context, CheckActivity::class.java).setType("image/png")
+        return if (pictures.size == 1) intent.putExtra(Intent.EXTRA_STREAM, pictures[0]) else intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(pictures))
+    }
+
+    @Test
+    fun `codes are collected from several screenshots`() {
+        val texts = ArrayDeque(listOf("Держите гостевые коды Claude", "anna.k\nJIG48GHE8", "oleg\nK2M9QX41T"))
+        ActivityScenario.launch<CheckActivity>(share(Intent.ACTION_SEND_MULTIPLE, { texts.removeFirst() }, "1.png", "2.png", "3.png")).use {
+            waitFor("Промокоды")
+            rule.onNodeWithText("JIG48GHE8").assertExists()
+            rule.onNodeWithText("K2M9QX41T").performClick()
+            assertEquals("https://claude.ai/referral/K2M9QX41T", shadowOf(context as Application).nextStartedActivity.dataString)
+        }
+    }
+
+    @Test
+    fun `screenshot that cannot be read is explained`() {
+        ActivityScenario.launch<CheckActivity>(share(Intent.ACTION_SEND, { error("no text") }, "1.png")).use { waitFor("Снимок не прочитался") }
+    }
+
+    @Test
+    fun `other apps can share screenshots`() {
+        for (action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
+            val found = context.packageManager.queryIntentActivities(Intent(action).setType("image/jpeg").setPackage(context.packageName), 0)
+            assertEquals(action, listOf(CheckActivity::class.java.name), found.map { it.activityInfo.name })
+        }
+    }
+
+    @Test
+    fun `other apps see the check in their menus`() {
+        for (action in listOf(Intent.ACTION_SEND, Intent.ACTION_PROCESS_TEXT)) {
+            val found = context.packageManager.queryIntentActivities(Intent(action).setType("text/plain").setPackage(context.packageName), 0)
+            assertEquals(action, listOf(CheckActivity::class.java.name), found.map { it.activityInfo.name })
+            assertEquals("Проверить раздачу", found.single().loadLabel(context.packageManager))
+        }
+    }
+
+    /** Обещание из README: интернет нужен только блогам, больше разрешений нет. Куда приложение ходит, проверяет BlogsTest. */
+    @Test
+    fun `asks for nothing more than it needs`() {
+        val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        assertEquals(
+            setOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.INTERNET, Manifest.permission.ACCESS_NETWORK_STATE),
+            permissions.filterNot { it.startsWith(context.packageName) }.toSet(),
+        )
     }
 }

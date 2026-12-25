@@ -31,6 +31,7 @@ import dev.referralhunter.catcher.Author
 import dev.referralhunter.catcher.Capture
 import dev.referralhunter.catcher.Entry
 import dev.referralhunter.catcher.R
+import dev.referralhunter.catcher.isFromBlog
 
 /** Аватарки из уведомлений и иконки приложений, установленных в телефоне. */
 class Pictures(
@@ -66,14 +67,14 @@ private fun AppIcon(capture: Capture, pictures: Pictures, size: Dp) {
         Image(icon, null, Modifier.size(size))
         return
     }
-    // Приложение удалили: остаётся первая буква.
+    // Приложение удалили или это блог: остаётся первая буква.
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.size(size).background(colors.primary, RoundedCornerShape(percent = 32)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            capture.appName.take(1),
+            (if (capture.isFromBlog) capture.title else capture.appName).take(1),
             style = MaterialTheme.typography.titleMedium,
             fontSize = with(LocalDensity.current) { (size * 0.52f).toSp() },
             color = colors.onPrimary,

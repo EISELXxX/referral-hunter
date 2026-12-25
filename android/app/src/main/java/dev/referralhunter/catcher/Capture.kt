@@ -9,7 +9,7 @@ val WATCHED_APPS = mapOf(
     "com.twitter.android" to "X",
 )
 
-/** Одно пойманное уведомление. Не зависит от Android, поэтому легко тестируется. */
+/** Одно пойманное уведомление или запись блога. Не зависит от Android, поэтому легко тестируется. */
 data class Capture(
     val packageName: String,
     val key: String,
@@ -19,7 +19,7 @@ data class Capture(
     /** Все текстовые поля уведомления: имя поля -> значение. */
     val fields: Map<String, String>,
 ) {
-    val appName: String get() = WATCHED_APPS[packageName] ?: packageName
+    val appName: String get() = if (isFromBlog) "Блог" else WATCHED_APPS[packageName] ?: packageName
 
     val title: String get() = fields["android.title"].orEmpty()
 
@@ -28,7 +28,7 @@ data class Capture(
         get() = BODY_FIELDS.mapNotNull { fields[it] }.maxByOrNull { it.length }.orEmpty()
 
     val looksTruncated: Boolean
-        get() = body.trimEnd().let { it.endsWith("…") || it.endsWith("...") || isCutByX(it) }
+        get() = !isFromBlog && body.trimEnd().let { it.endsWith("…") || it.endsWith("...") || isCutByX(it) }
 
     /** Служебная сводка группы без текста: показывать в ней нечего. */
     val isBlank: Boolean get() = title.isBlank() && body.isBlank()

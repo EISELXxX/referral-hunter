@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Разрешения INTERNET здесь нет намеренно: приложение не может ничего отправить. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Чтобы сообщать о пойманной ссылке. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Только чтобы читать блоги сервисов по списку из Blogs.kt. Посты и снимки никуда не отправляются. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Нужно, чтобы открыть эти приложения из записи. -->
     <queries>
@@ -26,6 +29,37 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Проверка текста и снимков из других приложений: «Поделиться» и меню выделенного текста. -->
+        <activity
+            android:name=".CheckActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/check"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Catcher.Overlay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".BlogJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name=".CatcherService"

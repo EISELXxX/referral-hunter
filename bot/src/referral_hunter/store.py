@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
 
+from .message import brief
 from .models import Finding
 
 _SCHEMA = """
@@ -21,7 +22,12 @@ CREATE TABLE IF NOT EXISTS found (
     author TEXT NOT NULL,
     target TEXT NOT NULL,
     text TEXT NOT NULL
-)
+);
+CREATE TABLE IF NOT EXISTS postponed (
+    id INTEGER PRIMARY KEY,
+    line TEXT NOT NULL,
+    url TEXT NOT NULL
+);
 """
 
 
@@ -29,7 +35,7 @@ class Store:
     def __init__(self, path: str | Path) -> None:
         self._db = sqlite3.connect(path)
         self._db.row_factory = sqlite3.Row
-        self._db.execute(_SCHEMA)
+        self._db.executescript(_SCHEMA)
 
     def __enter__(self) -> Self:
         return self
@@ -52,10 +58,10 @@ class Store:
     def save(self, finding: Finding) -> None:
         targets = {c.link.key: c.link.url for c in finding.links}
         targets |= {_code_key(finding, code): code for code in finding.codes}
-        if not targets:
-            targets = {_text_key(finding): ""}
-        now = datetime.now(UTC).isoformat()
         post = finding.post
+        if not targets:
+            targets = {_text_key(finding): post.url}
+        now = datetime.now(UTC).isoformat()
         with self._db:
             self._db.executemany(
                 "INSERT OR IGNORE INTO found "
@@ -70,11 +76,29 @@ class Store:
                         post.source,
                         post.author,
                         target,
-                        post.text,
+                        # Публичный пост автор может удалить, поэтому храним не текст, а ссылку.
+                        "" if post.url else post.text,
                     )
                     for key, target in targets.items()
                 ],
             )
+
+    def postpone(self, finding: Finding) -> None:
+        """Откладывает находку до сводки. Текст исчезнет отсюда, как только сводка уйдёт."""
+        with self._db:
+            row = (brief(finding), finding.post.url)
+            self._db.execute("INSERT INTO postponed (line, url) VALUES (?, ?)", row)
+        self.save(finding)
+
+    def postponed(self, limit: int) -> list[sqlite3.Row]:
+        return self._db.execute("SELECT * FROM postponed ORDER BY id LIMIT ?", (limit,)).fetchall()
+
+    def count_postponed(self) -> int:
+        return self._db.execute("SELECT count(*) FROM postponed").fetchone()[0]
+
+    def drop_postponed(self, last_id: int) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM postponed WHERE id <= ?", (last_id,))
 
     def history(self, limit: int = 50) -> list[sqlite3.Row]:
         return self._db.execute("SELECT * FROM found ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

@@ -1,6 +1,5 @@
 """Решает, можно ли верить адресу. Сами сайты не открывает."""
 
-import ipaddress
 import re
 
 from .models import CheckedLink, Link, Trust
@@ -25,19 +24,25 @@ _SHORTENERS = {
     "bit.ly", "t.co", "tinyurl.com", "goo.gl", "is.gd", "cutt.ly", "rb.gy", "ow.ly", "clck.ru",
     "t.ly", "shorturl.at",
 }  # fmt: skip
+# У Microsoft есть свой Copilot, поэтому на её сайтах это слово не подделка.
+_NOT_FAKE = ("microsoft.com", "cloud.microsoft")
 _LOOKALIKE = str.maketrans("013457", "oleast")
+# Браузер считает адрес числовым по последней части: и 1.2.3.4, и 0x1.0x2.0x3.0x4.
+_IP = re.compile(r"(^|\.)(\d+|0x[0-9a-f]*)$")
 
 
 def check(link: Link) -> CheckedLink:
     def result(trust: Trust, reason: str, service: str | None = None) -> CheckedLink:
         return CheckedLink(link, trust, service, reason)
 
-    if link.has_userinfo:
+    if link.disguised:
         return result(Trust.SUSPICIOUS, f"ссылка притворяется другим сайтом, на деле ведёт на {link.host}")
-    if _is_ip(link.host):
+    if _IP.search(link.host):
         return result(Trust.SUSPICIOUS, "вместо имени сайта указан IP-адрес")
     if "xn--" in link.host or not link.host.isascii():
         return result(Trust.SUSPICIOUS, "в адресе буквы, похожие на латинские")
+    if not re.fullmatch(r"[a-z0-9._-]+", link.host):
+        return result(Trust.SUSPICIOUS, "в имени сайта лишние знаки")
 
     # Раньше проверки домена: на claude.ai/public страницу может сделать кто угодно.
     if service := user_page_service(link.host, link.path):
@@ -50,19 +55,13 @@ def check(link: Link) -> CheckedLink:
     if link.host in _SHORTENERS:
         return result(Trust.UNKNOWN, "короткая ссылка скрывает настоящий адрес")
     if brand := _imitated_brand(link.host):
-        return result(Trust.SUSPICIOUS, f"{link.host} похож на {brand}, но это не официальный сайт", brand)
+        return result(Trust.SUSPICIOUS, f"сайт {link.host} похож на {brand}, но не официальный", brand)
     return result(Trust.UNKNOWN, f"сайт {link.host} не в списке официальных")
 
 
-def _is_ip(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True
-
-
 def _imitated_brand(host: str) -> str | None:
+    if any(host == site or host.endswith("." + site) for site in _NOT_FAKE):
+        return None
     words = [w for w in re.split(r"[.-]", host.rpartition(".")[0]) if w]
     for word in words:
         plain = word.translate(_LOOKALIKE)

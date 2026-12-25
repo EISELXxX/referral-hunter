@@ -54,20 +54,38 @@ class FreshnessTest {
     }
 
     @Test
-    fun `newest official link goes on top`() {
+    fun `newest find goes on top`() {
         val old = post("https://claude.ai/r/1", 40)
         val newer = post("https://cursor.com/r/2", 5)
-        assertEquals("Cursor", freshLink(listOf(newer, old), now)?.second?.service)
+        assertEquals("Cursor", freshFind(listOf(newer, old), now)?.title)
     }
 
     @Test
-    fun `unknown, cut and old links do not go on top`() {
+    fun `invite is more important than another official page`() {
+        val find = freshFind(listOf(post("Free Claude: rules https://claude.com/edu pass https://claude.ai/referral/1", 5)), now)
+        assertEquals("https://claude.ai/referral/1", find?.link?.url)
+    }
+
+    @Test
+    fun `promo code goes on top without a link`() {
+        val find = freshFind(listOf(post("Replit promo code: SHIP2026", 5)), now)
+        assertEquals("Replit", find?.title)
+        assertEquals("SHIP2026", find?.codes?.single())
+        assertNull(find?.link)
+    }
+
+    @Test
+    fun `everything one cannot use right away does not go on top`() {
         val entries = listOf(
             post("https://claude-free.example/r/1", 1),
             post("https://claude.ai/refer…", 2),
             post("no link", 3),
+            post("Claude has a new release https://claude.ai/news", 4),
+            post("Expired: free Claude pass https://claude.ai/r/1", 5),
+            post("Buggy site, free Claude https://claude.ai/r/1", 6),
+            post("Free Claude https://claude.ai/r/1 or https://claude-free.example/r/1", 7),
             post("https://claude.ai/r/1", 181),
         )
-        assertNull(freshLink(entries, now))
+        assertNull(freshFind(entries, now))
     }
 }

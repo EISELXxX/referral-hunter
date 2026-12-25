@@ -14,6 +14,7 @@ class FakeTelegram:
         self.confirmed = 0
         self.files: dict[str, bytes] = {}
         self.failures: list[tuple[int, dict]] = []  # ответы-ошибки на следующие sendMessage
+        self.revoked = False  # владелец сменил токен
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -32,7 +33,7 @@ class FakeTelegram:
             def do_POST(self):
                 params = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 prefix, _, method = self.path.rpartition("/")
-                if prefix != f"/bot{TOKEN}":
+                if prefix != f"/bot{TOKEN}" or fake.revoked:
                     status, answer = 401, {"ok": False, "error_code": 401, "description": "Unauthorized"}
                 elif method == "sendMessage" and fake.failures:
                     status, answer = fake.failures.pop(0)

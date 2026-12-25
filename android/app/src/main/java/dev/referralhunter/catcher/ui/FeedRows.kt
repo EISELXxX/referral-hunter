@@ -32,6 +32,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.referralhunter.catcher.Entry
 import dev.referralhunter.catcher.Kind
+import dev.referralhunter.catcher.Priority
 import java.time.LocalDate
 
 private val AvatarSize = 42.dp
@@ -104,8 +105,24 @@ private fun PostRow(entry: Entry, state: FeedState, actions: FeedActions) {
                         .padding(vertical = 8.dp),
                 )
             }
+            Note(entry)
+            val space = Modifier.padding(top = 8.dp)
+            val verdict = entry.verdict
+            val codes = verdict?.codes.orEmpty()
+            codes.take(LINKS_IN_ROW).forEach { code ->
+                CodePlate(
+                    code, verdict?.codeLinks?.get(code), verdict?.isReady == true, age,
+                    onOpen = { actions.openLink(entry, it) }, onCopy = { actions.copyCode(code) }, space,
+                )
+            }
+            MoreCodes(codes.size - LINKS_IN_ROW)
             entry.links.take(LINKS_IN_ROW).forEach { link ->
-                LinkPlate(link, age, { actions.openLink(entry, link) }, Modifier.padding(top = 8.dp))
+                val direct = link.service != null && verdict?.priority != Priority.RISKY
+                LinkPlate(
+                    link, ready = verdict?.isReady(link) == true, direct, age,
+                    onClick = { if (direct || !link.complete) actions.openLink(entry, link) else actions.open(entry) },
+                    modifier = space,
+                )
             }
             MoreLinks(entry.links.size - LINKS_IN_ROW)
         }

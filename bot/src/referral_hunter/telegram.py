@@ -2,8 +2,9 @@
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from http.client import HTTPException
+from itertools import batched
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -49,7 +50,12 @@ class Telegram:
         raise TelegramError(code, description)
 
     def send(
-        self, chat_id: int, text: str, silent: bool = False, buttons: list[tuple[str, str]] = ()
+        self,
+        chat_id: int,
+        text: str,
+        silent: bool = False,
+        buttons: Sequence[tuple[str, str]] = (),
+        in_row: int = 1,
     ) -> None:
         params = {
             "chat_id": chat_id,
@@ -59,7 +65,8 @@ class Telegram:
             "link_preview_options": {"is_disabled": True},
         }
         if buttons:
-            keyboard = [[{"text": label, "url": url}] for label, url in buttons]
+            keys = [{"text": label, "url": url} for label, url in buttons]
+            keyboard = [list(row) for row in batched(keys, in_row)]
             try:
                 self.call("sendMessage", **params, reply_markup={"inline_keyboard": keyboard})
                 return

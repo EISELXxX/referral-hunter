@@ -49,7 +49,7 @@ class EntryTest {
             links.map { it.url },
         )
         assertEquals("claude.ai", links[0].host)
-        assertEquals("/referral/AbC?x=1", links[0].path)
+        assertEquals("claude.ai/referral/AbC?x=1", links[0].address)
         assertTrue(links.all { it.complete })
     }
 
@@ -93,7 +93,7 @@ class EntryTest {
             entry("Liked your reply: thx", tag = null, title = "carol"),
         )
         assertEquals(3, all.count(Filter.ALL::accepts))
-        assertEquals(1, all.count(Filter.LINKS::accepts))
+        assertEquals(1, all.count(Filter.FINDS::accepts))
         assertEquals(1, all.count(Filter.POSTS::accepts))
         assertEquals(1, all.count(Filter.REPLIES::accepts))
         assertEquals(1, all.search("AI.DEALS pass").size)
@@ -125,12 +125,30 @@ class EntryTest {
         assertEquals("Free pass", entry("Free pass https://claude.ai/re…").preview)
     }
 
+    @Test
+    fun `site named in passing is a link only when something is given away`() {
+        val talk = entry("I spend all day in claude.ai")
+        assertTrue(talk.links.isEmpty())
+        assertEquals("I spend all day in claude.ai", talk.preview)
+        assertEquals("Lovable", entry("lovable.dev gives free credits this weekend").links.single().service)
+    }
+
+    @Test
+    fun `finds are posts about a giveaway, not any link or cut text`() {
+        fun isFind(text: String) = Filter.FINDS.accepts(entry(text))
+        assertTrue(isFind("Free ChatGPT Plus trial https://bit.ly/3xYz"))
+        assertTrue(isFind("Giving away 3 OpenRouter credits packs, DM me"))
+        assertFalse(isFind("Claude has a new release https://claude.ai/news"))
+        assertFalse(isFind("My weekend project works, and it is called…"))
+    }
+
     /** Текст в лайке - наш собственный ответ, а не новый пост автора. */
     @Test
     fun `link inside a like is not a find`() {
         val like = entry("Liked your reply: look https://claude.ai/r/1", tag = null)
         assertTrue(like.links.isEmpty())
-        assertFalse(Filter.LINKS.accepts(like))
+        assertNull(like.verdict)
+        assertFalse(Filter.FINDS.accepts(like))
     }
 
     @Test

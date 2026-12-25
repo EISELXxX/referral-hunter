@@ -4,8 +4,6 @@ import android.Manifest
 import android.app.ActivityOptions
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -20,17 +18,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.Lifecycle
@@ -47,6 +40,7 @@ import dev.referralhunter.catcher.ui.PostSheet
 import dev.referralhunter.catcher.ui.SettingsActions
 import dev.referralhunter.catcher.ui.SettingsSheet
 import dev.referralhunter.catcher.ui.SetupScreen
+import dev.referralhunter.catcher.ui.Sheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -68,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private val feedActions = FeedActions(
         open = { selected = it },
         openLink = ::openLink,
+        copyCode = { copy(it) },
         openSource = ::openSource,
         openApp = ::openApp,
         openSettings = { settingsOpen = true },
@@ -100,6 +95,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        BlogJob.schedule(this)
+        BlogJob.checkIfOld(this)
         state = state.copy(seenUntil = prefs.getLong(SEEN_UNTIL, Long.MAX_VALUE))
     }
 
@@ -137,6 +134,7 @@ class MainActivity : ComponentActivity() {
                     PostActions(
                         openLink = { openLink(entry, it) },
                         copyLink = { copy(it.url, close) },
+                        copyCode = { copy(it, close) },
                         openSource = { openSource(entry) },
                         copyText = { copy(entry.text, close) },
                         delete = { close(); delete(entry) },
@@ -151,6 +149,7 @@ class MainActivity : ComponentActivity() {
                     version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(),
                     SettingsActions(
                         setLinkAlerts = ::setLinkAlerts,
+                        setBlogs = ::setBlogs,
                         openAccess = ::openAccessSettings,
                         openAppInfo = ::openAppInfo,
                         export = { close(); exportFile.launch("notifications.jsonl") },
@@ -161,17 +160,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Нижняя панель. [content] получает функцию, которая плавно её закрывает. */
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    private fun Sheet(onClosed: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val scope = rememberCoroutineScope()
-        ModalBottomSheet(onDismissRequest = onClosed, sheetState = sheet) {
-            content { scope.launch { sheet.hide() }.invokeOnCompletion { onClosed() } }
-        }
-    }
-
     // Данные
 
     private fun refresh() {
@@ -179,18 +167,22 @@ class MainActivity : ComponentActivity() {
             hasAccess = getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener),
             connected = CatcherService.isConnected,
             linkAlerts = LinkAlert.isOn(this),
+            blogs = BlogJob.isWanted(this),
+            blogCheck = Blogs.lastCheck(this),
             runsInBackground = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
             answered = Notice.entries.filter { prefs.getBoolean(it.name, false) }.toSet(),
         )
         loading?.cancel()
         loading = lifecycleScope.launch {
-            val (entries, pictures) = withContext(Dispatchers.IO) { loadEntries() to loadPictures() }
+            // Уже разобранные посты не меняются, поэтому заново читаем только новые.
+            val known = state.entries.associateBy { it.id }
+            val (entries, pictures) = withContext(Dispatchers.IO) { loadEntries(known) to loadPictures() }
             state = state.copy(entries = entries, pictures = pictures, loaded = true, now = System.currentTimeMillis())
         }
     }
 
-    private fun loadEntries(): List<Entry> =
-        store.all().filterNot { it.capture.isBlank }.map { Entry.from(it.id, it.capture) }
+    private fun loadEntries(known: Map<Long, Entry>): List<Entry> =
+        store.all().filterNot { it.capture.isBlank }.map { known[it.id] ?: Entry.from(it.id, it.capture) }
 
     private fun loadPictures() = Pictures(
         authors = store.pictures().mapNotNull { (author, image) ->
@@ -256,6 +248,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun setBlogs(on: Boolean) {
+        BlogJob.setWanted(this, on)
+        BlogJob.checkIfOld(this)
+        refresh()
+    }
+
     private fun sayNotificationsBlocked() {
         settingsOpen = false
         say("Уведомления запрещены в настройках Android", "Настройки") {
@@ -278,10 +276,11 @@ class MainActivity : ComponentActivity() {
     // Переходы наружу
 
     private fun openLink(entry: Entry, link: Link) {
-        if (link.complete) launch(Intent(Intent.ACTION_VIEW, Uri.parse(link.url))) else openSource(entry)
+        if (!link.complete) openSource(entry) else if (!openInBrowser(link.url)) say(NO_BROWSER)
     }
 
     private fun sourceLabel(entry: Entry): String = when {
+        entry.capture.isFromBlog -> "Открыть запись"
         CatcherService.openIntentFor(entry.capture) != null -> "Открыть в ${entry.capture.appName}"
         profileOf(entry) != null -> "Открыть профиль"
         searchInX(entry) != null -> "Найти в X"
@@ -291,7 +290,7 @@ class MainActivity : ComponentActivity() {
     private fun openSource(entry: Entry) {
         val original = CatcherService.openIntentFor(entry.capture)
         if (original != null && send(original)) return
-        val page = profileOf(entry) ?: searchInX(entry)
+        val page = blogPage(entry.capture)?.let(Uri::parse) ?: profileOf(entry) ?: searchInX(entry)
         if (page != null) launch(Intent(Intent.ACTION_VIEW, page)) else openApp(entry.capture.packageName)
     }
 
@@ -331,16 +330,13 @@ class MainActivity : ComponentActivity() {
     }.isSuccess
 
     private fun launch(intent: Intent) {
-        runCatching { startActivity(intent) }.onFailure { say("Не найдено приложение, чтобы открыть ссылку") }
+        runCatching { startActivity(intent) }.onFailure { say(NO_BROWSER) }
     }
 
-    /** Android 13 и новее сам показывает, что текст скопирован. */
-    private fun copy(text: String, close: () -> Unit) {
-        getSystemService(ClipboardManager::class.java)
-            .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+    private fun copy(text: String, close: () -> Unit = {}) {
+        if (copyText(text)) return
         close()
-        say("Скопировано")
+        say(COPIED)
     }
 
     private fun say(message: String, action: String? = null, onAction: () -> Unit = {}) {

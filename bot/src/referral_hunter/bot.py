@@ -7,40 +7,51 @@ python -m referral_hunter.bot run      - запустить
 import argparse
 import secrets
 import sys
+import threading
 import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
 
 from .analyze import analyze
+from .bluesky import Bluesky
 from .catcher import read_export
 from .config import ENV_FILE, Config
-from .message import buttons, render
 from .models import Finding, Post, Priority
+from .outbox import Outbox
 from .store import Store
 from .telegram import MAX_FILE, NetworkError, Telegram, TelegramError
+from .watch import Source, Watcher
 
 HELLO = """Привет! Я Referral Hunter.
 
-Пришли мне:
+Умею следить за новыми постами Bluesky: приглашения и акции присылаю сразу, сомнительное собираю в сводку.
+
+Ещё мне можно прислать:
 • текст поста или пересланное сообщение, я скажу, есть ли там раздача;
 • файл notifications.jsonl из приложения Referral Catcher, я найду в нём новое.
 
-/history покажет последние находки."""
+/digest пришлёт сводку, /status покажет, слежу ли я сейчас, /history покажет последние находки."""
 
 COMMANDS = [
+    {"command": "digest", "description": "Сводка: что проверить самому"},
     {"command": "history", "description": "Последние находки"},
+    {"command": "status", "description": "Слежу ли я за источниками"},
     {"command": "start", "description": "Что я умею"},
 ]
-_LOUD = (Priority.HOT, Priority.GOOD)
+_NOT_WATCHING = "Сейчас я ни за чем не слежу. Чтобы включить Bluesky, поставь BLUESKY=1 в файле .env."
 _MAX_AT_ONCE = 30
 
 
 class Bot:
-    def __init__(self, api: Telegram, store: Store, owner: int) -> None:
+    def __init__(
+        self, api: Telegram, store: Store, owner: int, watching: Callable[[], str] = lambda: _NOT_WATCHING
+    ) -> None:
         self._api = api
         self._store = store
         self._owner = owner
+        self._outbox = Outbox(api, store, owner)
+        self._watching = watching
         self._offset = 0
 
     def run(self) -> None:
@@ -76,57 +87,61 @@ class Bot:
                 self._apologize()
 
     def deliver(self, findings: list[Finding]) -> int:
-        """Отправляет находки, самые ценные первыми. Запоминает только отправленное."""
+        """Отправляет находки, самые ценные первыми."""
         count = 0
         for finding in sorted(findings, key=lambda f: f.priority):
-            # Проверяем прямо перед отправкой: повтор мог быть в этом же списке.
-            if new := self._store.only_new(finding):
-                if count == _MAX_AT_ONCE:
-                    self._say(f"Это первые {count}. Пришли файл ещё раз, и я покажу остальные.")
-                    break
-                self._send(new)
-                self._store.save(new)
-                count += 1
+            if count == _MAX_AT_ONCE and self._store.only_new(finding):
+                self._outbox.say(f"Это первые {count}. Пришли файл ещё раз, и я покажу остальные.")
+                break
+            count += self._outbox.deliver(finding)
         return count
 
     def _answer(self, message: dict) -> None:
         text = message.get("text") or message.get("caption") or ""
         if text.startswith("/start"):
-            self._say(HELLO)
+            self._outbox.say(HELLO)
         elif text.startswith("/history"):
-            self._say(self._history())
+            self._outbox.say(self._history())
+        elif text.startswith("/status"):
+            self._outbox.say(f"{self._watching()}\nЖдут сводки: {self._outbox.postponed}. Показать: /digest")
+        elif text.startswith("/digest"):
+            if self._outbox.postponed:
+                self._outbox.send_postponed()
+            else:
+                self._outbox.say("В сводке пока пусто.")
         elif document := message.get("document"):
             self._read_file(document)
         elif text:
-            finding = analyze(Post("Telegram", _origin(message), _with_hidden_links(message, text)))
+            post = Post("Telegram", _origin(message), _with_hidden_links(message, text))
+            finding = analyze(post, asked=True)
             # Человек спросил сам, поэтому отвечаем, даже если такая ссылка уже была.
             if finding:
-                self._send(finding)
+                self._outbox.send(finding)
             else:
-                self._say("Раздачи здесь не вижу.")
+                self._outbox.say("Раздачи здесь не вижу.")
         else:
-            self._say("Я понимаю только текст и файл notifications.jsonl.")
+            self._outbox.say("Я понимаю только текст и файл notifications.jsonl.")
 
     def _read_file(self, document: dict) -> None:
         if not document.get("file_name", "").endswith(".jsonl"):
-            self._say("Нужен файл notifications.jsonl из приложения Referral Catcher.")
+            self._outbox.say("Нужен файл notifications.jsonl из приложения Referral Catcher.")
             return
         if document.get("file_size", 0) > MAX_FILE:
-            self._say("Файл больше 20 МБ, Telegram его не отдаст. Очисти старые записи в приложении.")
+            self._outbox.say("Файл больше 20 МБ, Telegram его не отдаст. Очисти старые записи в приложении.")
             return
         data = self._api.download(document["file_id"])
         posts = list(read_export(data.decode("utf-8-sig", errors="replace").splitlines()))
         if not posts:
-            self._say("В файле нет постов из Threads и X.")
+            self._outbox.say("В файле нет постов из Threads и X.")
             return
         count = self.deliver([f for post in posts if (f := analyze(post))])
         result = f"Новых находок: {count}." if count else "Новых находок нет."
-        self._say(f"Проверил постов: {len(posts)}. {result}")
+        self._outbox.say(f"Проверил постов: {len(posts)}. {result}")
 
     def _history(self) -> str:
         rows = self._store.history(10)
         if not rows:
-            return "Пока пусто. Находки появятся после первого файла из приложения."
+            return "Пока пусто."
         lines = []
         for row in rows:
             risky = row["priority"] == Priority.RISKY
@@ -134,16 +149,9 @@ class Bot:
             lines.append(f"{row['found_at'][:10]} {row['services'] or row['author']}\n{what}")
         return "\n\n".join(lines)
 
-    def _send(self, finding: Finding) -> None:
-        silent = finding.priority not in _LOUD
-        self._api.send(self._owner, render(finding), silent=silent, buttons=buttons(finding))
-
-    def _say(self, text: str) -> None:
-        self._api.send(self._owner, text)
-
     def _apologize(self) -> None:
         try:
-            self._say("Не получилось обработать это сообщение. Попробуй прислать его ещё раз.")
+            self._outbox.say("Не получилось обработать это сообщение. Попробуй прислать его ещё раз.")
         except (TelegramError, NetworkError):
             print("Не удалось сообщить об ошибке в Telegram.")
 
@@ -181,6 +189,23 @@ def connect(api: Telegram, config: Config, code: str, show: Callable[[str], None
                 return config
 
 
+def run(api: Telegram, db: Path, owner: int, source: Source | None) -> None:
+    """Отвечает владельцу и одновременно следит за источником."""
+    options = {}
+    if source:
+        watcher = Watcher(source)
+        options["watching"] = watcher.status
+        threading.Thread(target=_watch, args=(watcher, api, db, owner), daemon=True).start()
+    with Store(db) as store:
+        Bot(api, store, owner, **options).run()
+
+
+def _watch(watcher: Watcher, api: Telegram, db: Path, owner: int) -> None:
+    # Соединением с базой нельзя делиться между потоками, поэтому здесь оно своё.
+    with Store(db) as store:
+        watcher.run(Outbox(api, store, owner))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="referral_hunter.bot", description="Личный бот в Telegram.")
     parser.add_argument(
@@ -199,9 +224,10 @@ def main(argv: list[str] | None = None) -> None:
         elif config.chat_id is None:
             sys.exit("Бот ещё не привязан к чату. Сначала запусти команду connect.")
         else:
-            with Store(args.db) as store:
-                print("Бот работает. Чтобы остановить, нажми Ctrl+C.")
-                Bot(api, store, config.chat_id).run()
+            if config.bluesky:
+                print("Слежу за Bluesky. Это около 200 МБ интернета в час, отключить можно в .env: BLUESKY=0")
+            print("Бот работает. Чтобы остановить, нажми Ctrl+C.")
+            run(api, args.db, config.chat_id, Bluesky() if config.bluesky else None)
     except KeyboardInterrupt:
         print("Остановлено.")
     except NetworkError:

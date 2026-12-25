@@ -63,4 +63,12 @@ class XPostTest {
         assertEquals(Kind.OTHER, x("", title = "Daily followed you").kind)
         assertEquals(Kind.OTHER, x("nice one", title = "Daily reposted your post").kind)
     }
+
+    @Test
+    fun `title made of spaces does not freeze the app`() {
+        val started = System.nanoTime()
+        x("Free Claude", title = "Daily" + " ".repeat(20_000) + "Deals")
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertTrue("$ms мс", ms < 1_000)
+    }
 }

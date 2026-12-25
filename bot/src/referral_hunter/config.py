@@ -15,6 +15,7 @@ class Config:
     path: Path
     token: str = field(repr=False)  # чтобы токен не попал в журнал или текст ошибки
     chat_id: int | None
+    bluesky: bool = True  # следить за новыми постами Bluesky
 
     @classmethod
     def load(cls, path: Path = ENV_FILE, environ: Mapping[str, str] = os.environ) -> Self:
@@ -24,9 +25,14 @@ class Config:
             key: value.strip("\"'")
             for key, value in re.findall(r"(?m)^[ \t]*(\w+)[ \t]*=[ \t]*(.*?)[ \t]*$", text)
         }
-        values |= {k: v for k, v in environ.items() if k.startswith("TELEGRAM_")}
+        values |= {k: v for k, v in environ.items() if k.startswith("TELEGRAM_") or k == "BLUESKY"}
         chat = values.get("TELEGRAM_CHAT_ID", "")
-        return cls(path, values.get("TELEGRAM_TOKEN", ""), int(chat) if chat.lstrip("-").isdigit() else None)
+        return cls(
+            path,
+            token=values.get("TELEGRAM_TOKEN", ""),
+            chat_id=int(chat) if chat.lstrip("-").isdigit() else None,
+            bluesky=values.get("BLUESKY") != "0",
+        )
 
     def save_chat_id(self, chat_id: int) -> Self:
         text = self.path.read_text(encoding="utf-8-sig") if self.path.exists() else ""

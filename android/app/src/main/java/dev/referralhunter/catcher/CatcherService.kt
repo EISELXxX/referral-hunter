@@ -11,6 +11,8 @@ class CatcherService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         isConnected = true
+        // Служба запускается и после перезагрузки телефона, а расписание её не переживает.
+        BlogJob.schedule(this)
         // Подбираем то, что пришло, пока служба не работала. Повторы отсеет база.
         runCatching { activeNotifications.orEmpty().forEach(::save) }
             .onFailure { Log.w(TAG, "Не удалось прочитать текущие уведомления", it) }

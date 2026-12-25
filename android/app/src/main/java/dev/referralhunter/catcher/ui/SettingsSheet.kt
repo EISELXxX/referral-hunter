@@ -27,9 +27,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.referralhunter.catcher.BlogCheck
 
 class SettingsActions(
     val setLinkAlerts: (Boolean) -> Unit = {},
+    val setBlogs: (Boolean) -> Unit = {},
     val openAccess: () -> Unit = {},
     val openAppInfo: () -> Unit = {},
     val export: () -> Unit = {},
@@ -47,18 +49,8 @@ fun SettingsSheet(state: FeedState, version: String, actions: SettingsActions) {
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(horizontal = Edge).padding(bottom = 8.dp).semantics { heading() },
         )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .toggleable(state.linkAlerts, role = Role.Switch, onValueChange = actions.setLinkAlerts)
-                .heightIn(min = 60.dp)
-                .padding(horizontal = Edge, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Уведомлять о новых ссылках", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Switch(state.linkAlerts, onCheckedChange = null)
-        }
+        Toggle("Уведомлять о раздачах", null, state.linkAlerts, actions.setLinkAlerts)
+        Toggle("Читать блоги сервисов", if (state.blogs) aboutCheck(state.blogCheck, state.now) else null, state.blogs, actions.setBlogs)
         Setting("Доступ к уведомлениям", if (state.hasAccess) "Включён" else "Выключен", actions.openAccess)
         Setting(
             "Работа в фоне",
@@ -85,6 +77,34 @@ fun SettingsSheet(state: FeedState, version: String, actions: SettingsActions) {
     }
 }
 
+private fun aboutCheck(check: BlogCheck?, now: Long): String = when {
+    check == null -> "Ещё не проверялись"
+    check.failed == 0 -> "Проверены ${dateAndTime(check.at, now)}"
+    else -> "Не ответили ${check.failed} из ${check.total}, ${dateAndTime(check.at, now)}"
+}
+
+@Composable
+private fun Toggle(label: String, value: String?, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier
+        .fillMaxWidth()
+        .toggleable(on, role = Role.Switch, onValueChange = onChange)
+        .heightIn(min = 60.dp)
+        .padding(horizontal = Edge, vertical = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) { LabelAndValue(label, value) }
+    Switch(on, onCheckedChange = null)
+}
+
+@Composable
+private fun LabelAndValue(label: String, value: String?) {
+    Text(label, style = MaterialTheme.typography.bodyLarge)
+    if (value != null) {
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun Setting(label: String, value: String? = null, onClick: () -> Unit) {
     Column(
@@ -95,10 +115,7 @@ private fun Setting(label: String, value: String? = null, onClick: () -> Unit) {
             .padding(horizontal = Edge, vertical = 8.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        if (value != null) {
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        LabelAndValue(label, value)
     }
 }
 

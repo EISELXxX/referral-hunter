@@ -1,33 +1,22 @@
+import contextlib
 import json
+import threading
+import time
+from datetime import UTC, datetime
 
 import pytest
 
-from fake_telegram import TOKEN, FakeTelegram
-from referral_hunter.bot import Bot, connect
+from fake_stream import FakeStream, event
+from fake_telegram import TOKEN
+from referral_hunter.analyze import analyze
+from referral_hunter.bluesky import Bluesky
+from referral_hunter.bot import Bot, connect, run
 from referral_hunter.config import Config
-from referral_hunter.store import Store
+from referral_hunter.models import Finding, Post
 from referral_hunter.telegram import NetworkError, Telegram, TelegramError
 
 OWNER, STRANGER = 10, 99
 PASS = "https://claude.ai/referral/A1b2C3"
-
-
-@pytest.fixture
-def fake():
-    server = FakeTelegram()
-    yield server
-    server.close()
-
-
-@pytest.fixture
-def api(fake):
-    return Telegram(TOKEN, base=fake.url, sleep=lambda _: None)
-
-
-@pytest.fixture
-def store(tmp_path):
-    with Store(tmp_path / "found.db") as store:
-        yield store
 
 
 @pytest.fixture
@@ -99,6 +88,13 @@ def test_checks_text_sent_by_owner(fake, bot):
     assert "не вижу" in second["text"]
 
 
+def test_codes_come_as_ready_links(fake, bot):
+    fake.message(OWNER, "Claude invite codes:\nJIG48GHE8\nanna.k: K2M9QX41T")
+    bot.step()
+    text = fake.sent[-1]["text"]
+    assert "https://claude.ai/referral/JIG48GHE8\nhttps://claude.ai/referral/K2M9QX41T" in text
+
+
 def test_checks_forwarded_post_with_caption(fake, bot):
     fake.message(
         OWNER, caption=f"Free Claude pass {PASS}", photo=[], forward_origin={"chat": {"title": "AI Deals"}}
@@ -124,6 +120,12 @@ def test_dangerous_link_cannot_be_tapped(fake, bot):
     assert "claude-free.example/pass" not in message["text"]
     assert "claude-free[.]example/pass" in message["text"]
     assert "reply_markup" not in message
+
+
+def test_question_about_fake_link_gets_a_warning_even_without_an_offer(fake, bot):
+    fake.message(OWNER, "https://claude-free.example/x")
+    bot.step()
+    assert "Осторожно" in fake.sent[0]["text"]
 
 
 def test_file_from_phone_is_processed_once(fake, bot):
@@ -170,6 +172,61 @@ def test_history(fake, bot):
     fake.message(OWNER, "/history")
     bot.step()
     assert PASS in fake.sent[-1]["text"]
+
+
+def doubtful() -> Finding:
+    return analyze(Post("Bluesky", "", "Free month of Cursor", url="https://bsky.app/profile/a/post/1"))
+
+
+def test_status_tells_what_is_watched_and_what_waits(fake, api, store):
+    store.postpone(doubtful())
+    bot = Bot(api, store, OWNER, watching=lambda: "Bluesky: слежу.")
+    fake.message(OWNER, "/status")
+    bot.step()
+    assert fake.sent[0]["text"].startswith("Bluesky: слежу.\n")
+    assert "Ждут сводки: 1" in fake.sent[0]["text"]
+
+
+def test_status_says_when_nothing_is_watched(fake, bot):
+    fake.message(OWNER, "/status")
+    bot.step()
+    assert "BLUESKY=1" in fake.sent[0]["text"]
+
+
+def test_digest_comes_on_request(fake, bot, store):
+    store.postpone(doubtful())
+    fake.message(OWNER, "/digest")
+    fake.message(OWNER, "/digest")
+    bot.step()
+    first, second = fake.sent
+    assert "1. Cursor. Free month of Cursor" in first["text"]
+    assert first["reply_markup"]["inline_keyboard"][0][0]["url"] == "https://bsky.app/profile/a/post/1"
+    assert "пока пусто" in second["text"].lower()
+
+
+def test_answers_and_watches_at_the_same_time(fake, api, tmp_path):
+    def wait(sign: str) -> None:
+        end = time.monotonic() + 5
+        while not any(sign in message["text"] for message in fake.sent):
+            assert time.monotonic() < end, f"не дождались: {sign}"
+            time.sleep(0.01)
+
+    def work() -> None:
+        with contextlib.suppress(TelegramError):
+            run(api, tmp_path / "found.db", OWNER, Bluesky([stream.url]))
+
+    stream = FakeStream([event(f"Free Claude pass {PASS}", datetime.now(UTC))], hold=5)
+    worker = threading.Thread(target=work)
+    worker.start()
+    wait(PASS)
+    fake.message(OWNER, "/status")
+    wait("Bluesky: слежу. Проверено постов: 1")
+    fake.message(OWNER, "/history")
+    wait("Claude\nhttps://claude.ai")
+    fake.revoked = True
+    worker.join(5)
+    stream.close()
+    assert not worker.is_alive()
 
 
 def test_message_is_not_handled_twice(fake, bot):
@@ -229,3 +286,11 @@ def test_config_reads_file_and_environment(tmp_path):
     assert config.token == "1:abc" and config.chat_id is None
     assert Config.load(path, environ={"TELEGRAM_TOKEN": "2:x"}).token == "2:x"
     assert "abc" not in repr(config)
+
+
+@pytest.mark.parametrize(("line", "watch"), [("", True), ("BLUESKY=1", True), ("BLUESKY = 0", False)])
+def test_watching_can_be_turned_off(tmp_path, line, watch):
+    path = tmp_path / ".env"
+    path.write_text(line, encoding="utf-8")
+    assert Config.load(path, environ={}).bluesky is watch
+    assert Config.load(path, environ={"BLUESKY": "0"}).bluesky is False
